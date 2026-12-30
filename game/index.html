@@ -20,6 +20,13 @@
   #controls{display:flex;gap:8px;pointer-events:auto}
   button{font:inherit;font-weight:700;color:#2b190f;background:linear-gradient(#ffe6ae,#d99a4e);border:1px solid #fff0c8;border-radius:999px;padding:12px 18px;box-shadow:0 8px 22px rgba(0,0,0,.35);cursor:pointer}
   button:active{transform:translateY(1px)}
+  #smashBtn{background:linear-gradient(#ffb199,#c73e2e);color:#fff7e8;border-color:#ffd9a0}
+  #smashBtn.armed{animation:smashPulse .55s infinite alternate;box-shadow:0 0 26px rgba(255,90,50,.95)}
+  #smashBtn.used{opacity:.42;filter:grayscale(.7);cursor:not-allowed}
+  @keyframes smashPulse{from{transform:scale(1)}to{transform:scale(1.09)}}
+  #chargeWrap{width:min(340px,42vw);height:12px;background:rgba(255,255,255,.16);border:1px solid rgba(255,180,140,.8);border-radius:999px;overflow:hidden;margin-top:6px;display:none}
+  #charge{height:100%;width:0%;background:linear-gradient(90deg,#ffd166,#ff5a32,#c73e2e)}
+  .smashState{color:#ffb199;font-weight:700}
   #powerWrap{width:min(340px,42vw);height:14px;background:rgba(255,255,255,.18);border:1px solid rgba(255,235,190,.7);border-radius:999px;overflow:hidden;margin-top:8px}
   #power{height:100%;width:0%;background:linear-gradient(90deg,#ffd166,#e4572e)}
   .mascot{position:fixed;z-index:4;bottom:64px;width:min(168px,25vw);filter:drop-shadow(0 18px 20px rgba(0,0,0,.55)) drop-shadow(0 0 26px rgba(255,166,77,.35));pointer-events:none}
@@ -27,7 +34,10 @@
   body::after{content:"";position:fixed;inset:0;z-index:3;pointer-events:none;background:radial-gradient(ellipse at 50% 42%,transparent 52%,rgba(20,8,6,.42) 100%)}
   #replayBadge{position:fixed;z-index:6;top:96px;left:50%;transform:translateX(-50%);background:rgba(120,28,18,.88);border:1px solid #ffd9a0;border-radius:999px;padding:7px 18px;font-weight:700;letter-spacing:.14em;display:none;box-shadow:0 10px 28px rgba(0,0,0,.4)}
   .card{background:linear-gradient(160deg,rgba(58,32,20,.86),rgba(30,17,12,.82));border-color:rgba(255,205,130,.75)}
-  @media(max-width:700px){.mascot{width:92px;bottom:118px}#score{min-width:132px;padding:8px 10px}.card{padding:8px 10px}#msg{font-size:15px}button{padding:10px 13px}}
+  @media(max-width:700px){.mascot{width:92px;bottom:118px}#score{min-width:132px;padding:8px 10px}.card{padding:8px 10px}#msg{font-size:15px}button{padding:10px 13px}
+    #bottom{flex-direction:column;align-items:stretch}
+    #controls{flex-wrap:wrap;justify-content:flex-end}
+    #controls button{padding:9px 12px;font-size:14px;white-space:nowrap}}
 </style>
 <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
 </head>
@@ -41,10 +51,12 @@
   <div class="card" id="score"></div>
 </div>
 <div class="hud" id="bottom">
-  <div class="card" id="msg">拖拉冰面瞄準，放手出壺。石行緊時按住掃冰可以行遠啲。
+  <div class="card" id="msg">拖拉冰面瞄準，放手出壺。破壞壺成場一次，按住儲力。
     <div id="powerWrap"><div id="power"></div></div>
+    <div id="chargeWrap"><div id="charge"></div></div>
   </div>
   <div id="controls">
+    <button id="smashBtn">按住儲力 破壞壺</button>
     <button id="curlBtn">旋轉方向</button>
     <button id="sweepBtn">按住掃冰</button>
     <button id="replayBtn">重播上一壺</button>
@@ -319,6 +331,36 @@ for(let i=0;i<9;i++){const g=new THREE.Mesh(new THREE.SphereGeometry(.58,24,16),
   new THREE.MeshBasicMaterial({color:0xffe2b8,transparent:true,opacity:.16-i*.016,depthWrite:false}));
   g.scale.y=.55;g.visible=false;scene.add(g);ghosts.push(g);}
 const ghostHistory=[];
+// Smash impact burst: ice shards and embers flying off the collision.
+const burstGeo=new THREE.BufferGeometry();
+const burstPos=new Float32Array(240*3), burstVel=[];
+for(let i=0;i<240;i++) burstVel.push(new THREE.Vector3());
+burstGeo.setAttribute('position',new THREE.BufferAttribute(burstPos,3));
+const burst=new THREE.Points(burstGeo,new THREE.PointsMaterial({color:0xffc27a,size:.22,transparent:true,opacity:0,depthWrite:false}));
+burst.visible=false; scene.add(burst);
+let burstLife=0;
+function triggerBurst(x,z,power=1){
+  for(let i=0;i<240;i++){
+    burstPos[i*3]=x; burstPos[i*3+1]=.45; burstPos[i*3+2]=z;
+    const a=Math.random()*Math.PI*2, sp=(2+Math.random()*7)*power;
+    burstVel[i].set(Math.cos(a)*sp,2.5+Math.random()*5*power,Math.sin(a)*sp);
+  }
+  burstGeo.attributes.position.needsUpdate=true;
+  burstLife=1; burst.visible=true; burst.material.opacity=1;
+}
+function stepBurst(dt){
+  if(burstLife<=0) return;
+  burstLife-=dt*1.4;
+  for(let i=0;i<240;i++){
+    burstVel[i].y-=11*dt;
+    burstPos[i*3]+=burstVel[i].x*dt;
+    burstPos[i*3+1]=Math.max(.06,burstPos[i*3+1]+burstVel[i].y*dt);
+    burstPos[i*3+2]+=burstVel[i].z*dt;
+  }
+  burstGeo.attributes.position.needsUpdate=true;
+  burst.material.opacity=Math.max(0,burstLife);
+  if(burstLife<=0) burst.visible=false;
+}
 
 // Distant sake town rooftops in fog.
 const roofMat=new THREE.MeshStandardMaterial({color:0x4a2c20,roughness:.9});
@@ -545,6 +587,8 @@ function updateCamera(dt,t){
     wantPos=new THREE.Vector3(13.5-toHouse*3,6.5+toHouse*4,replay.focus.z+5+toHouse*6);
     wantLook=new THREE.Vector3(replay.focus.x*(1-toHouse),0,
       THREE.MathUtils.lerp(replay.focus.z,HOUSE_Z,toHouse)); rate=3.0;
+  }else if(camMode==='smashShot'){
+    wantPos=camPos.clone(); wantLook=camLook.clone();
   }else{
     wantPos=new THREE.Vector3(Math.sin(t*.08)*1.1,24,26);
   }
@@ -569,8 +613,21 @@ function stepReplay(dt){
 const state={
   end:1, maxEnds:3, score:{cat:0,shark:0}, hammer:'shark',
   turn:'cat', thrown:{cat:0,shark:0}, stones:[], moving:null,
-  aiming:false, aimAngle:0, power:.55, curl:1, sweeping:false, over:false
+  aiming:false, aimAngle:0, power:.55, curl:1, sweeping:false, over:false,
+  smashUsed:false, smashArmed:false, smashCharge:0, charging:false
 };
+let shake=0;
+const smashBtn=document.getElementById('smashBtn');
+const chargeWrap=document.getElementById('chargeWrap');
+const chargeEl=document.getElementById('charge');
+function renderSmash(){
+  smashBtn.classList.toggle('armed',state.smashArmed);
+  smashBtn.classList.toggle('used',state.smashUsed&&!state.smashArmed);
+  smashBtn.textContent=state.smashArmed?`破壞壺已上膛 ${Math.round(state.smashCharge*100)}%`:
+    state.smashUsed?'破壞壺已用':'按住儲力 破壞壺';
+  chargeWrap.style.display=(state.charging||state.smashArmed)?'block':'none';
+  chargeEl.style.width=`${state.smashCharge*100}%`;
+}
 const scoreEl=document.getElementById('score');
 const msgEl=document.getElementById('msg');
 const powerEl=document.getElementById('power');
@@ -582,7 +639,9 @@ function renderScore(){
   scoreEl.innerHTML=
     `第 ${state.end} 局 / ${state.maxEnds}　<span class="hammer">後手 ${hammerTeam}</span><br>`+
     `<span class="cat">Cava 貓隊 ${state.score.cat}</span>　<span class="shark">鯊魚隊 ${state.score.shark}</span><br>`+
-    `本局已出 貓 ${state.thrown.cat}/4，鯊 ${state.thrown.shark}/4`;
+    `本局已出 貓 ${state.thrown.cat}/4，鯊 ${state.thrown.shark}/4<br>`+
+    `<span class="smashState">破壞壺 ${state.smashArmed?'已上膛':state.smashUsed?'已用，成場一次':'可用，成場一次'}</span>`;
+  renderSmash();
 }
 function clearStones(){
   for(const s of state.stones) scene.remove(s.mesh);
@@ -615,9 +674,22 @@ function nextTurn(){
   }
 }
 function throwStone(team,angle,power,curl){
-  const speed=6.0+power*6.5;
+  const smash=team==='cat'&&state.smashArmed?state.smashCharge:0;
+  const speed=6.0+power*6.5+smash*3.4;
   const stone=placeStone(team,0,HACK_Z,Math.sin(angle)*speed,-Math.cos(angle)*speed);
-  stone.spin=curl;
+  stone.spin=curl; stone.smash=smash;
+  if(smash>0){
+    state.smashArmed=false; state.smashUsed=true;
+    const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex,color:0xff5a32,
+      transparent:true,opacity:.95,blending:THREE.AdditiveBlending,depthWrite:false}));
+    glow.scale.set(3.4,3.4,1); glow.position.y=.55; stone.mesh.add(glow);
+    stone.glow=glow;
+    const ring=new THREE.Mesh(new THREE.TorusGeometry(.72,.055,10,48),
+      new THREE.MeshBasicMaterial({color:0xff7a3c,transparent:true,opacity:.95}));
+    ring.rotation.x=Math.PI/2; ring.position.y=.16; stone.mesh.add(ring);
+    stone.ring=ring;
+    triggerBurst(0,HACK_Z,.7);
+  }
   state.thrown[team]++;
   state.moving=stone;
   followStone=stone; camMode='follow';
@@ -679,6 +751,37 @@ addEventListener('pointerup',()=>{
   throwStone('cat',state.aimAngle,state.power,state.curl);
   setMessage('出壺。按住掃冰，幫佢行遠啲。');
 });
+// 破壞壺: hold to charge, release to arm. Once per match, player only.
+let chargeStart=0, chargeTimer=null;
+function startCharge(e){
+  e.preventDefault();
+  if(state.smashUsed||state.smashArmed||state.turn!=='cat'||state.moving||state.over||replay){
+    if(state.smashUsed) setMessage('破壞壺成場只有一次，已經用咗。');
+    return;
+  }
+  state.charging=true; chargeStart=performance.now(); state.smashCharge=0;
+  renderSmash();
+  setMessage('儲力緊，放手上膛，之後拖拉出壺。');
+  chargeTimer=setInterval(()=>{
+    state.smashCharge=Math.min(1,(performance.now()-chargeStart)/1100);
+    renderSmash();
+    if(state.smashCharge>=1) setMessage('儲滿力，放手上膛。');
+  },40);
+}
+function endCharge(){
+  if(!state.charging) return;
+  state.charging=false; clearInterval(chargeTimer);
+  state.smashCharge=Math.max(.45,state.smashCharge);
+  state.smashArmed=true;
+  renderScore();
+  setMessage(`破壞壺上膛 ${Math.round(state.smashCharge*100)}%，拖拉瞄準對手石，放手撞飛佢。`);
+}
+smashBtn.addEventListener('pointerdown',startCharge);
+addEventListener('pointerup',endCharge);
+addEventListener('keydown',e=>{
+  if(e.code==='KeyX'&&!e.repeat) startCharge(e);
+});
+addEventListener('keyup',e=>{ if(e.code==='KeyX') endCharge(); });
 const sweepBtn=document.getElementById('sweepBtn');
 for(const ev of ['pointerdown','touchstart']) sweepBtn.addEventListener(ev,e=>{e.preventDefault();state.sweeping=true;});
 for(const ev of ['pointerup','pointerleave','touchend']) sweepBtn.addEventListener(ev,()=>state.sweeping=false);
@@ -694,6 +797,7 @@ document.getElementById('replayBtn').addEventListener('click',()=>{
 });
 document.getElementById('resetBtn').addEventListener('click',()=>{
   state.end=1;state.score={cat:0,shark:0};state.hammer='shark';state.over=false;
+  state.smashUsed=false;state.smashArmed=false;state.smashCharge=0;state.charging=false;
   startEnd();
 });
 
@@ -735,9 +839,23 @@ function stepPhysics(dt){
         other.x+=nx*overlap;other.z+=nz*overlap;
         const rel=(stone.vx-other.vx)*nx+(stone.vz-other.vz)*nz;
         if(rel>0){
-          if(other.team!==stone.team) triggerImpactSlowmo(rel);
-          stone.vx-=rel*nx*.92;stone.vz-=rel*nz*.92;
-          other.vx+=rel*nx*.92;other.vz+=rel*nz*.92;
+          const smashHit=stone.smash>0&&other.team!==stone.team;
+          if(other.team!==stone.team) triggerImpactSlowmo(smashHit?rel*2.2:rel);
+          if(smashHit){
+            // 破壞壺: opponent gets blasted away and keeps sliding, hero
+            // keeps most of its speed so it can plough through the house.
+            const blast=.92+1.55*stone.smash;
+            other.vx+=rel*nx*blast+(Math.random()-.5)*1.6;
+            other.vz+=rel*nz*blast-1.2*stone.smash;
+            stone.vx-=rel*nx*.38;stone.vz-=rel*nz*.38;
+            shake=1; triggerBurst(other.x,other.z,1+stone.smash);
+            replayBadge.style.display='block';
+            replayBadge.textContent='破壞撞擊，慢動作';
+            setMessage('破壞壺撞飛對手石。');
+          }else{
+            stone.vx-=rel*nx*.92;stone.vz-=rel*nz*.92;
+            other.vx+=rel*nx*.92;other.vz+=rel*nz*.92;
+          }
           other.mesh.position.set(other.x,0,other.z);
         }
       }
@@ -751,7 +869,42 @@ function stepPhysics(dt){
     state.moving=null; finishThrow();
   }
 }
+// Stones blasted by a smash keep sliding and can chain into others.
+function stepSliding(dt){
+  for(const s of [...state.stones]){
+    if(s===state.moving) continue;
+    const sp=Math.hypot(s.vx,s.vz);
+    if(sp<0.05){ s.vx=s.vz=0; continue; }
+    const drop=Math.max(0,sp-1.7*dt);
+    s.vx*=drop/sp; s.vz*=drop/sp;
+    s.x+=s.vx*dt; s.z+=s.vz*dt;
+    s.mesh.position.set(s.x,0,s.z);
+    s.mesh.rotation.y+=dt*2.2;
+    for(const other of state.stones){
+      if(other===s||other===state.moving) continue;
+      const dx=other.x-s.x,dz=other.z-s.z,d=Math.hypot(dx,dz);
+      if(d>0.001&&d<.96){
+        const nx=dx/d,nz=dz/d,rel=(s.vx-other.vx)*nx+(s.vz-other.vz)*nz;
+        if(rel>0){
+          s.vx-=rel*nx*.85;s.vz-=rel*nz*.85;
+          other.vx+=rel*nx*.95;other.vz+=rel*nz*.95;
+          triggerBurst(other.x,other.z,.55);
+        }
+        other.x+=nx*(.96-d)/2;other.z+=nz*(.96-d)/2;
+        other.mesh.position.set(other.x,0,other.z);
+      }
+    }
+    if(Math.abs(s.x)>SHEET_W/2+.4||s.z<-26.5){
+      scene.remove(s.mesh);
+      state.stones=state.stones.filter(x=>x!==s);
+    }
+  }
+}
+function anySliding(){
+  return state.stones.some(s=>s!==state.moving&&Math.hypot(s.vx,s.vz)>0.08);
+}
 function finishThrow(){
+  if(anySliding()){ setTimeout(finishThrow,220); return; }
   state.turn=state.turn==='cat'?'shark':'cat';
   renderScore();
   if(recording){
@@ -769,11 +922,13 @@ function animate(){
   const dt=rawDt*timeScale;
   if(!replay){
     const steps=Math.max(1,Math.ceil(dt/.016));
-    for(let i=0;i<steps;i++) stepPhysics(dt/steps);
+    for(let i=0;i<steps;i++){ stepPhysics(dt/steps); stepSliding(dt/steps); }
   }
   if(recording&&state.moving) recording.frames.push(snapshotStones());
   stepReplay(rawDt);
   aimGroup.visible=state.turn==='cat'&&!state.moving&&!state.over&&!replay;
+  aimLine.material.color.set(state.smashArmed?0xff5a32:0xffd166);
+  aimHead.material.color.set(state.smashArmed?0xff5a32:0xffd166);
   aimGroup.rotation.y=-state.aimAngle;
   aimGroup.position.x=0;
   const t=clock.elapsedTime;
@@ -788,7 +943,19 @@ function animate(){
   ghosts.forEach((g,i)=>{const h=ghostHistory[(i+1)*3];
     g.visible=!!(state.moving&&h); if(h)g.position.set(h[0],.34,h[1]);});
   reflMat.uniforms.uTime.value=t;
+  stepBurst(rawDt);
+  if(state.moving&&state.moving.glow){
+    const p=3.1+Math.sin(t*16)*.55;
+    state.moving.glow.scale.set(p,p,1);
+    if(state.moving.ring) state.moving.ring.rotation.z=t*5;
+    if(Math.random()<.6) addBrushMark(state.moving.x,state.moving.z);
+  }
   updateCamera(rawDt,t);
+  if(shake>0){
+    shake=Math.max(0,shake-rawDt*2.4);
+    camera.position.x+=(Math.random()-.5)*shake*.55;
+    camera.position.y+=(Math.random()-.5)*shake*.4;
+  }
   renderReflection();
   renderer.render(scene,camera);
 }
@@ -821,7 +988,25 @@ if(params.has('shot')){
   setMessage('第 2 局關鍵一壺，拖拉瞄準，放手出壺。');
   powerEl.style.width='62%';
   const mode=params.get('shot');
-  if(mode==='follow'||mode==='replay'){
+  if(mode==='smash'){
+    state.smashArmed=true; state.smashCharge=1;
+    const hero=placeStone('cat',.2,-13.5);
+    hero.mesh.position.set(.2,0,-13.5); hero.smash=1;
+    const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex,color:0xff5a32,
+      transparent:true,opacity:.95,blending:THREE.AdditiveBlending,depthWrite:false}));
+    glow.scale.set(3.6,3.6,1); glow.position.y=.55; hero.mesh.add(glow);
+    const ring=new THREE.Mesh(new THREE.TorusGeometry(.72,.055,10,48),
+      new THREE.MeshBasicMaterial({color:0xff7a3c,transparent:true,opacity:.95}));
+    ring.rotation.x=Math.PI/2; ring.position.y=.16; hero.mesh.add(ring);
+    triggerBurst(-1.25,-18.2,1.15);
+    replayBadge.style.display='block';
+    replayBadge.textContent='破壞撞擊，慢動作';
+    setMessage('破壞壺上膛 100%，撞飛鯊魚石。成場只有一次。');
+    powerEl.style.width='100%';
+    renderScore();
+    camPos.set(7.5,9.5,-4); camLook.set(0,0,-17.5);
+    camMode='smashShot';
+  }else if(mode==='follow'||mode==='replay'){
     // Stage the broadcast views: follow settles on the red button,
     // replay shows the low side angle with the slow-motion badge.
     camMode=mode;
